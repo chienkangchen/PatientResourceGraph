@@ -10,7 +10,9 @@ const INACTIVE_CLINICAL_STATUS = new Set(["inactive", "resolved", "remission", "
 const overviewState = {
     categoryId: null,
     type: null,
-    listLimit: OVERVIEW_LIST_PAGE_SIZE
+    listLimit: OVERVIEW_LIST_PAGE_SIZE,
+    typeSummaryOpen: false,
+    queryBreakdownOpen: false
 };
 
 function getOverviewContainer() {
@@ -160,14 +162,20 @@ function buildLoadStatusSection() {
     if (status.strategy === "everything" && status.everything) {
         scope = `Patient/$everything · ${status.everything.pages} 頁（每頁要求 ${status.everything.pageSize} 筆，上限 ${status.everything.maxPages} 頁）`;
     } else if (status.strategy === "per-type") {
-        const loadedTypes = status.typeResults.filter((item) => item.outcome === "ok" && item.count > 0).length;
-        scope = `逐一查詢 ${status.typeResults.length} 種 Resource Type（${loadedTypes} 種有資料，${status.unsupportedTypes.length} 種伺服器不支援）`;
+        const queried = status.typeResults.filter((item) => item.outcome !== "skipped");
+        const withData = queried.filter((item) => item.outcome === "ok" && item.count > 0).length;
+        scope = `逐一查詢 ${queried.length} 種 Resource Type（${withData} 種有資料，${status.unsupportedTypes.length} 種伺服器不支援）`;
     }
+    const followUp = status.referenceFollowUp;
+    const followUpText = followUp && followUp.requested
+        ? `依 Reference 補抓 ${followUp.attempted} 筆（成功 ${followUp.fetched}、不存在 ${followUp.notFound}${followUp.forbidden ? `、無權存取 ${followUp.forbidden}` : ""}${followUp.failed ? `、失敗 ${followUp.failed}` : ""}）`
+        : "";
 
     const refParts = [
         `${refStats.resolved} 已解析`,
         refStats.contained ? `${refStats.contained} contained` : "",
-        refStats.missing ? `${refStats.missing} 未載入` : "",
+        refStats.missing ? `${refStats.missing} 未載入或不存在` : "",
+        refStats.forbidden ? `${refStats.forbidden} 無權存取` : "",
         refStats.external ? `${refStats.external} 外部` : "",
         refStats.identifier ? `${refStats.identifier} 僅 identifier` : ""
     ].filter(Boolean).join(" · ");
@@ -181,6 +189,7 @@ function buildLoadStatusSection() {
             </div>
             <div class="overview-load-detail">
                 <span><i class="fas fa-database" aria-hidden="true"></i> 載入範圍：${htmlEscape(scope)}</span>
+                ${followUpText ? `<span><i class="fas fa-share-nodes" aria-hidden="true"></i> ${htmlEscape(followUpText)}</span>` : ""}
                 <span><i class="fas fa-link" aria-hidden="true"></i> Reference：${refStats.total} 筆（${htmlEscape(refParts)}）</span>
             </div>
             ${complete ? "" : `
@@ -188,6 +197,121 @@ function buildLoadStatusSection() {
                     ${status.warnings.map((warning) => `<li>${htmlEscape(warning)}</li>`).join("")}
                 </ul>
             `}
+            ${buildQueryBreakdown(status)}
+        </section>
+    `;
+}
+
+function formatTypeName(type) {
+    const label = RESOURCE_LABELS[type];
+    return label ? `${label}（${type}）` : type;
+}
+
+/**
+ * 逐一列出每個 Resource Type 的查詢結果，回答「哪幾種有資料、哪幾種不支援」
+ */
+function buildQueryBreakdown(status) {
+    const groups = [];
+    const typeChip = (text, title = "") => `<span class="query-type-chip"${title ? ` title="${htmlEscape(title)}"` : ""}>${htmlEscape(text)}</span>`;
+
+    if (status.strategy === "per-type") {
+        const byOutcome = (predicate) => status.typeResults.filter(predicate).sort((a, b) => a.type.localeCompare(b.type));
+        groups.push(
+            { label: "有資料", tone: "ok", items: byOutcome((item) => item.outcome === "ok" && item.count > 0).map((item) => typeChip(`${formatTypeName(item.type)} ${item.count}`)) },
+            { label: "查無資料", tone: "muted", items: byOutcome((item) => item.outcome === "ok" && item.count === 0).map((item) => typeChip(formatTypeName(item.type))) },
+            { label: "伺服器不支援", tone: "muted", hint: "伺服器回應 400/404/405/422，通常是不支援此 Resource Type 或搜尋參數", items: byOutcome((item) => item.outcome === "unsupported").map((item) => typeChip(`${formatTypeName(item.type)}${item.status ? ` · ${item.status}` : ""}`, item.message)) },
+            { label: "無權存取", tone: "warn", items: byOutcome((item) => item.outcome === "forbidden").map((item) => typeChip(`${formatTypeName(item.type)} · ${item.status}`, item.message)) },
+            { label: "載入失敗", tone: "warn", items: byOutcome((item) => item.outcome === "failed").map((item) => typeChip(`${formatTypeName(item.type)}${item.status ? ` · ${item.status}` : ""}`, item.message)) },
+            { label: "不以病人查詢", tone: "muted", hint: "此類型沒有病人搜尋參數，改由其他 Resource 的 Reference 補抓", items: byOutcome((item) => item.outcome === "skipped").map((item) => typeChip(formatTypeName(item.type))) }
+        );
+    } else if (status.strategy === "everything") {
+        const followUpByType = status.referenceFollowUp ? status.referenceFollowUp.byType : new Map();
+        const loadedTypes = resourceStore.getTypes()
+            .map((type) => ({ type, count: resourceStore.countByType(type) - (followUpByType.get(type) || 0) }))
+            .filter((item) => item.count > 0);
+        groups.push({ label: "$everything 回傳", tone: "ok", items: loadedTypes.map((item) => typeChip(`${formatTypeName(item.type)} ${item.count}`)) });
+    }
+
+    const followUp = status.referenceFollowUp;
+    if (followUp && followUp.byType.size) {
+        groups.push({
+            label: "依 Reference 補抓",
+            tone: "ok",
+            items: Array.from(followUp.byType.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(([type, count]) => typeChip(`${formatTypeName(type)} ${count}`))
+        });
+    }
+
+    const rows = groups.filter((group) => group.items.length).map((group) => `
+        <div class="query-group ${group.tone}">
+            <dt>${htmlEscape(group.label)} <b>${group.items.length}</b>${group.hint ? ` <i class="fas fa-circle-info" title="${htmlEscape(group.hint)}" aria-label="${htmlEscape(group.hint)}"></i>` : ""}</dt>
+            <dd>${group.items.join("")}</dd>
+        </div>
+    `).join("");
+
+    return rows ? `
+        <details class="overview-query-breakdown" data-persist-open="queryBreakdownOpen"${overviewState.queryBreakdownOpen ? " open" : ""}>
+            <summary>查看各 Resource Type 查詢結果</summary>
+            <dl>${rows}</dl>
+        </details>
+    ` : "";
+}
+
+/**
+ * 病人實際擁有的 Resource Type 一覽（含 Patient 本身），並列出 meta.profile 分布
+ */
+function buildTypeSummarySection() {
+    const summaries = resourceStore.getTypeSummaries();
+    const total = summaries.reduce((sum, item) => sum + item.count, 0);
+    const categoryOrder = getAllCategories().map((category) => category.id);
+    const sorted = summaries.sort((a, b) => {
+        const categoryA = a.type === "Patient" ? -1 : categoryOrder.indexOf(getCategoryForType(a.type).id);
+        const categoryB = b.type === "Patient" ? -1 : categoryOrder.indexOf(getCategoryForType(b.type).id);
+        return categoryA - categoryB || b.count - a.count || a.type.localeCompare(b.type);
+    });
+    const profileTotal = new Set(summaries.flatMap((item) => Array.from(item.profiles.keys()).filter((profile) => !profile.startsWith("(")))).size;
+
+    const rows = sorted.map((item) => {
+        const category = item.type === "Patient" ? { id: "", label: "病人", color: "#1d4ed8" } : getCategoryForType(item.type);
+        const profiles = Array.from(item.profiles.entries()).sort((a, b) => b[1] - a[1]);
+        const profileHtml = profiles.map(([profile, count]) => `
+            <span class="profile-chip${profile.startsWith("(") ? " muted" : ""}" title="${htmlEscape(profile)}">
+                ${htmlEscape(profile.split("/").pop())}${profiles.length > 1 ? ` <b>${count}</b>` : ""}
+            </span>
+        `).join("");
+        const selectAttrs = category.id
+            ? `data-select-category="${category.id}" data-select-type="${htmlEscape(item.type)}"`
+            : `data-open-resource="${htmlEscape(getResourceKey(patientResource))}"`;
+        return `
+            <tr>
+                <td><span class="type-category-dot" style="--category-color:${category.color}"></span>${htmlEscape(category.label)}</td>
+                <td>
+                    <button type="button" class="type-summary-link" ${selectAttrs}>
+                        <strong>${htmlEscape(item.type)}</strong>
+                        <span>${htmlEscape(RESOURCE_LABELS[item.type] || "")}</span>
+                    </button>
+                </td>
+                <td class="type-summary-count">${item.count}</td>
+                <td><div class="profile-chip-list">${profileHtml}</div></td>
+            </tr>
+        `;
+    }).join("");
+
+    return `
+        <section class="overview-panel overview-type-summary" aria-labelledby="overview-type-heading">
+            <details data-persist-open="typeSummaryOpen"${overviewState.typeSummaryOpen ? " open" : ""}>
+                <summary>
+                    <h3 id="overview-type-heading">
+                        <i class="fas fa-layer-group" aria-hidden="true"></i> Resource Type 一覽
+                        <span class="overview-type-total">共 <b>${summaries.length}</b> 種 Resource Type · <b>${total}</b> 筆${profileTotal ? ` · <b>${profileTotal}</b> 種 Profile` : ""}</span>
+                    </h3>
+                </summary>
+                <div class="type-summary-table-wrap">
+                    <table class="type-summary-table">
+                        <thead><tr><th scope="col">分類</th><th scope="col">Resource Type</th><th scope="col">筆數</th><th scope="col">Profile（meta.profile）</th></tr></thead>
+                        <tbody>${rows}</tbody>
+                    </table>
+                </div>
+            </details>
         </section>
     `;
 }
@@ -324,6 +448,7 @@ function renderOverview() {
     container.innerHTML = `
         ${buildPatientHeader(patientResource)}
         ${buildLoadStatusSection()}
+        ${buildTypeSummarySection()}
         ${buildCategoryCards()}
         <div class="overview-columns">
             ${buildRecentEvents()}
@@ -379,6 +504,13 @@ function initOverview() {
     const container = getOverviewContainer();
     if (container) {
         container.addEventListener("click", handleOverviewClick);
+        // toggle 事件不會冒泡，需在 capture 階段監聽
+        container.addEventListener("toggle", (event) => {
+            const key = event.target && event.target.dataset ? event.target.dataset.persistOpen : null;
+            if (key) {
+                overviewState[key] = event.target.open;
+            }
+        }, true);
     }
 }
 

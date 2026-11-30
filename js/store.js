@@ -145,7 +145,12 @@ class ResourceStore {
         this.containedIndex = new Map();
         this.outgoing = new Map();
         this.incoming = new Map();
+        this.unavailable = new Map();
         this.serverBase = "";
+    }
+
+    markUnavailable(key, reason) {
+        this.unavailable.set(key, reason);
     }
 
     get size() {
@@ -274,7 +279,7 @@ class ResourceStore {
     }
 
     getReferenceStats() {
-        const stats = { total: 0, resolved: 0, contained: 0, missing: 0, external: 0, identifier: 0, invalid: 0 };
+        const stats = { total: 0, resolved: 0, contained: 0, missing: 0, forbidden: 0, external: 0, identifier: 0, invalid: 0 };
         this.outgoing.forEach((refs) => {
             refs.forEach((ref) => {
                 stats.total += 1;
@@ -282,6 +287,22 @@ class ResourceStore {
             });
         });
         return stats;
+    }
+
+    /**
+     * 每個 Resource Type 的筆數與 meta.profile 分布
+     */
+    getTypeSummaries() {
+        return this.getTypes().map((type) => {
+            const profiles = new Map();
+            this.getByType(type).forEach((resource) => {
+                const list = resource.meta && Array.isArray(resource.meta.profile) && resource.meta.profile.length
+                    ? resource.meta.profile
+                    : ["(未宣告 profile)"];
+                list.forEach((profile) => profiles.set(profile, (profiles.get(profile) || 0) + 1));
+            });
+            return { type, count: this.countByType(type), profiles };
+        });
     }
 }
 
@@ -295,6 +316,25 @@ class LoadStatus {
         this.finishedAt = null;
         this.everything = null;
         this.typeResults = [];
+        this.referenceFollowUp = null;
+    }
+
+    beginReferenceFollowUp(requested, limit) {
+        this.referenceFollowUp = {
+            requested,
+            limit,
+            attempted: Math.min(requested, limit),
+            fetched: 0,
+            notFound: 0,
+            forbidden: 0,
+            failed: 0,
+            byType: new Map(),
+            recordFetched(type) {
+                this.fetched += 1;
+                this.byType.set(type, (this.byType.get(type) || 0) + 1);
+            }
+        };
+        return this.referenceFollowUp;
     }
 
     beginEverything(pageSize, maxPages) {
@@ -368,6 +408,18 @@ class LoadStatus {
             }
             if (this.limitedTypes.length) {
                 warnings.push(`已達分頁上限：${this.limitedTypes.map((item) => item.type).join("、")}`);
+            }
+        }
+        const followUp = this.referenceFollowUp;
+        if (followUp) {
+            if (followUp.requested > followUp.limit) {
+                warnings.push(`被參照但未載入的 Resource 有 ${followUp.requested} 筆，只補抓前 ${followUp.limit} 筆。`);
+            }
+            if (followUp.forbidden) {
+                warnings.push(`有 ${followUp.forbidden} 筆被參照的 Resource 無權存取。`);
+            }
+            if (followUp.failed) {
+                warnings.push(`有 ${followUp.failed} 筆被參照的 Resource 補抓失敗。`);
             }
         }
         return warnings;

@@ -19,6 +19,8 @@
 - 優先使用 `Patient/$everything`，自行逐頁處理並保留 Bundle `fullUrl`，上限 20 頁。
 - 失敗時改為逐一查詢 Resource Type（每次最多 6 個並行，每個 type 上限 10 頁），並記錄是無權存取（401/403）、伺服器不支援（400/404/405/422）還是載入失敗。
 - 達到分頁上限或有載入失敗時，總覽頁與上方標籤都會提示「資料可能不完整」。
+- 沒有病人搜尋參數的類型（Organization、Practitioner、Location、Medication 等）會在載入後依 Reference 補抓一層（上限 300 筆），並記錄「不存在」與「無權存取」。
+- 總覽頁的「Resource Type 一覽」列出病人實際擁有的每種 Resource Type、筆數與 `meta.profile` 分布；「查看各 Resource Type 查詢結果」列出有資料、查無資料、伺服器不支援、無權存取、依 Reference 補抓的類型。
 
 ## 資源篩選動態更新功能
 

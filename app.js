@@ -38,6 +38,7 @@ const RESOURCE_TYPES = [
     "MedicationDispense",
     "MedicationRequest",
     "MedicationStatement",
+    "Medication",
     
     // Workflow (工作流)
     "Appointment",
@@ -73,13 +74,15 @@ const RESOURCE_TYPES = [
     "DocumentManifest",
     "DocumentReference",
     "QuestionnaireResponse",
+    "Provenance",
     
     // Others (其他)
     "Communication",
     "CommunicationRequest",
     "DeviceUseStatement",
     "SupplyDelivery",
-    "SupplyRequest"
+    "SupplyRequest",
+    "Device"
 ];
 
 const RESOURCE_LABELS = {
@@ -117,6 +120,7 @@ const RESOURCE_LABELS = {
     MedicationDispense: "配藥記錄",
     MedicationRequest: "用藥處方",
     MedicationStatement: "用藥聲明",
+    Medication: "藥品",
     
     // Workflow
     Appointment: "預約",
@@ -152,13 +156,15 @@ const RESOURCE_LABELS = {
     DocumentManifest: "文件清單",
     DocumentReference: "文件",
     QuestionnaireResponse: "問卷回應",
+    Provenance: "資料來源",
     
     // Others
     Communication: "溝通記錄",
     CommunicationRequest: "溝通請求",
     DeviceUseStatement: "設備使用",
     SupplyDelivery: "物資交付",
-    SupplyRequest: "物資申請"
+    SupplyRequest: "物資申請",
+    Device: "醫療器材"
 };
 
 const TYPE_COLORS = {
@@ -195,6 +201,7 @@ const TYPE_COLORS = {
     MedicationDispense: "#fdba74",
     MedicationRequest: "#f97316",
     MedicationStatement: "#ea580c",
+    Medication: "#fb923c",
     
     // Workflow
     Appointment: "#2563eb",
@@ -230,6 +237,7 @@ const TYPE_COLORS = {
     DocumentManifest: "#475569",
     DocumentReference: "#64748b",
     QuestionnaireResponse: "#6366f1",
+    Provenance: "#94a3b8",
     
     // Others
     Communication: "#a78bfa",
@@ -237,6 +245,7 @@ const TYPE_COLORS = {
     DeviceUseStatement: "#818cf8",
     SupplyDelivery: "#4ade80",
     SupplyRequest: "#22c55e",
+    Device: "#a3a3a3",
     
     Unknown: "#94a3b8"
 };
@@ -253,6 +262,9 @@ const RESOURCE_GROUP_ICONS = {
     Encounter: "fa-hospital",
     MedicationRequest: "fa-pills",
     MedicationStatement: "fa-capsules",
+    Medication: "fa-prescription-bottle-medical",
+    Device: "fa-stethoscope",
+    Provenance: "fa-fingerprint",
     DiagnosticReport: "fa-file-waveform",
     Immunization: "fa-syringe",
     AllergyIntolerance: "fa-triangle-exclamation",
@@ -605,6 +617,8 @@ async function initializeApp(forceReload) {
         resourceStore.add(patientResource);
         patientResource = resourceStore.get(`Patient/${patientId}`) || patientResource;
         resourceStore.buildReferenceIndex();
+        await loadReferencedResources();
+        resourceStore.buildReferenceIndex();
         loadStatus.finish();
         resourcesByType = resourceStore.toTypeMap(RESOURCE_TYPES);
         indexLoadedResources();
@@ -725,6 +739,49 @@ async function loadResourcesIndividually(patientId) {
     await Promise.all(Array.from({ length: PER_TYPE_CONCURRENCY }, worker));
 }
 
+const REFERENCE_FOLLOWUP_LIMIT = 300;
+
+/**
+ * 補抓被 Reference 指向、但病人搜尋取不到的 Resource（如 Organization、Practitioner、Location、Medication）
+ * 只往外補一層，並記錄 not-found / forbidden 以區分「不存在」與「無權存取」
+ */
+async function loadReferencedResources() {
+    const missingKeys = new Set();
+    resourceStore.outgoing.forEach((refs) => {
+        refs.forEach((ref) => {
+            if (ref.status === "missing" && ref.targetKey && !ref.targetKey.includes("#") && RELATIVE_REFERENCE_PATTERN.test(ref.targetKey)) {
+                missingKeys.add(ref.targetKey);
+            }
+        });
+    });
+
+    const keys = Array.from(missingKeys);
+    const followUp = loadStatus.beginReferenceFollowUp(keys.length, REFERENCE_FOLLOWUP_LIMIT);
+    const queue = keys.slice(0, REFERENCE_FOLLOWUP_LIMIT);
+
+    const worker = async () => {
+        while (queue.length) {
+            const key = queue.shift();
+            try {
+                const resource = await client.request(key);
+                if (resourceStore.add(resource)) {
+                    followUp.recordFetched(resource.resourceType);
+                } else {
+                    resourceStore.markUnavailable(key, "not-found");
+                    followUp.notFound += 1;
+                }
+            } catch (error) {
+                const status = getHttpStatus(error);
+                const reason = status === 401 || status === 403 ? "forbidden" : status === 404 || status === 410 ? "not-found" : "failed";
+                resourceStore.markUnavailable(key, reason);
+                followUp[reason === "not-found" ? "notFound" : reason] += 1;
+            }
+        }
+    };
+
+    await Promise.all(Array.from({ length: PER_TYPE_CONCURRENCY }, worker));
+}
+
 function resetUI() {
     errorBanner.style.display = "none";
     if (patientCard) {
@@ -813,12 +870,16 @@ async function fetchResourcesForType(type, patientId) {
 }
 
 function buildSearchCandidates(type, patientId) {
+    // 空陣列表示沒有以病人為條件的搜尋參數，改由 Reference 補抓（loadReferencedResources）
     const paramSets = {
         Practitioner: [],
         PractitionerRole: [],
-        RelatedPerson: [],
+        RelatedPerson: ["patient"],
         Organization: [],
         Location: [],
+        Medication: [],
+        Device: ["patient"],
+        Provenance: ["patient"],
         Encounter: ["patient"],
         Condition: ["patient", "subject"],
         Observation: ["patient", "subject"],

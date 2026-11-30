@@ -4358,3 +4358,198 @@ pre {
         width: 96px;
     }
 }
+
+/* Resource Type 一覽與查詢結果明細 */
+.overview-type-summary {
+    padding: 14px 20px;
+}
+
+.overview-type-summary summary,
+.overview-query-breakdown summary {
+    cursor: pointer;
+    list-style: none;
+}
+
+.overview-type-summary summary::-webkit-details-marker,
+.overview-query-breakdown summary::-webkit-details-marker {
+    display: none;
+}
+
+.overview-type-summary summary h3 {
+    margin-bottom: 0;
+    flex-wrap: wrap;
+}
+
+.overview-type-summary summary h3::after,
+.overview-query-breakdown summary::after {
+    content: "\f078";
+    font-family: "Font Awesome 6 Free";
+    font-weight: 900;
+    font-size: 0.75rem;
+    color: #64748b;
+    margin-left: 8px;
+    transition: transform 0.2s ease;
+    display: inline-block;
+}
+
+.overview-type-summary details[open] summary h3::after,
+.overview-query-breakdown[open] summary::after {
+    transform: rotate(180deg);
+}
+
+.overview-type-total {
+    margin-left: auto;
+    font-size: 0.9rem;
+    font-weight: 500;
+    color: #475569;
+}
+
+.overview-type-total b {
+    color: #1d4ed8;
+    font-size: 1.05rem;
+}
+
+.type-summary-table-wrap {
+    margin-top: 12px;
+    max-height: 420px;
+    overflow: auto;
+}
+
+.type-summary-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.85rem;
+}
+
+.type-summary-table th {
+    position: sticky;
+    top: 0;
+    background: #f1f5f9;
+    text-align: left;
+    padding: 8px 10px;
+    color: #475569;
+    font-weight: 600;
+}
+
+.type-summary-table td {
+    padding: 6px 10px;
+    border-bottom: 1px solid #e2e8f0;
+    vertical-align: top;
+}
+
+.type-summary-count {
+    font-weight: 700;
+    text-align: right;
+    width: 64px;
+}
+
+.type-category-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--category-color);
+    margin-right: 6px;
+}
+
+.type-summary-link {
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    color: #1d4ed8;
+    cursor: pointer;
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+}
+
+.type-summary-link span {
+    color: #64748b;
+    font-size: 0.78rem;
+}
+
+.type-summary-link:hover strong {
+    text-decoration: underline;
+}
+
+.profile-chip-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.profile-chip,
+.query-type-chip {
+    font-size: 0.75rem;
+    background: #eef2ff;
+    color: #3730a3;
+    padding: 2px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+
+.profile-chip.muted {
+    background: #f1f5f9;
+    color: #94a3b8;
+}
+
+.overview-query-breakdown {
+    margin-top: 10px;
+    font-size: 0.85rem;
+}
+
+.overview-query-breakdown summary {
+    color: #1d4ed8;
+    font-weight: 600;
+}
+
+.overview-query-breakdown dl {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.query-group {
+    display: grid;
+    grid-template-columns: 130px minmax(0, 1fr);
+    gap: 8px;
+    align-items: start;
+}
+
+.query-group dt {
+    font-weight: 600;
+    color: #334155;
+}
+
+.query-group dt i {
+    color: #94a3b8;
+}
+
+.query-group dd {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.query-group.ok .query-type-chip {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.query-group.muted .query-type-chip {
+    background: #f1f5f9;
+    color: #64748b;
+}
+
+.query-group.warn .query-type-chip {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.type-summary-table td:nth-child(1),
+.type-summary-table td:nth-child(2),
+.type-summary-table th {
+    white-space: nowrap;
+}

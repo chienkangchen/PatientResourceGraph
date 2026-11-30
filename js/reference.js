@@ -4,7 +4,8 @@
  * status:
  *   resolved   - 指向已載入的 Resource
  *   contained  - 指向來源 Resource 內的 contained Resource
- *   missing    - 指向本伺服器（或 Bundle 內）但未載入的 Resource
+ *   missing    - 指向本伺服器（或 Bundle 內）但未載入或不存在的 Resource
+ *   forbidden  - 補抓時伺服器回應 401/403（無權存取）
  *   external   - 指向其他伺服器的絕對 URL
  *   identifier - 只有 identifier 的 logical reference
  *   invalid    - 無法解析的格式
@@ -64,6 +65,10 @@ function extractReferencePaths(resource) {
     return results;
 }
 
+function getUnavailableStatus(store, targetKey) {
+    return store && store.unavailable && store.unavailable.get(targetKey) === "forbidden" ? "forbidden" : "missing";
+}
+
 function resolveReference(store, reference, sourceKey) {
     if (!reference) {
         return { status: "identifier", targetKey: null, targetType: null };
@@ -93,7 +98,7 @@ function resolveReference(store, reference, sourceKey) {
     if (relative) {
         const targetKey = `${relative[1]}/${relative[2]}`;
         return {
-            status: store && store.has(targetKey) ? "resolved" : "missing",
+            status: store && store.has(targetKey) ? "resolved" : getUnavailableStatus(store, targetKey),
             targetKey,
             targetType: relative[1]
         };
@@ -108,7 +113,7 @@ function resolveReference(store, reference, sourceKey) {
             return { status: "resolved", targetKey, targetType: absolute[2] };
         }
         return {
-            status: isLocalServer ? "missing" : "external",
+            status: isLocalServer ? getUnavailableStatus(store, targetKey) : "external",
             targetKey: isLocalServer ? targetKey : reference,
             targetType: absolute[2]
         };
