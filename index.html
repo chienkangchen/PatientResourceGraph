@@ -35,7 +35,24 @@
 
             <div id="error-banner" class="error-banner" role="alert" aria-live="assertive" style="display: none;"></div>
 
-            <main class="app-main" id="main-content" role="main">
+            <nav class="view-tabs" aria-label="主要檢視">
+                <div class="view-tab-list" role="tablist">
+                    <button type="button" role="tab" class="view-tab active" id="view-tab-overview" data-view-tab="overview" aria-controls="overview-view" aria-selected="true">
+                        <i class="fas fa-user-injured" aria-hidden="true"></i> 病人總覽
+                    </button>
+                    <button type="button" role="tab" class="view-tab" id="view-tab-graph" data-view-tab="graph" aria-controls="graph-view" aria-selected="false" tabindex="-1">
+                        <i class="fas fa-diagram-project" aria-hidden="true"></i> 關聯圖
+                    </button>
+                </div>
+                <button type="button" id="load-status-chip" class="load-status-chip" hidden></button>
+            </nav>
+
+            <main class="app-body" id="main-content" role="main">
+                <section id="overview-view" class="app-view overview-view" data-view-panel="overview" role="tabpanel" aria-labelledby="view-tab-overview">
+                    <div id="overview-content" class="overview"></div>
+                </section>
+
+                <div id="graph-view" class="app-main app-view" data-view-panel="graph" role="tabpanel" aria-labelledby="view-tab-graph" hidden>
                 <section class="panel panel-center" role="region" aria-label="資源關聯圖">
                     <div id="graph" class="graph-canvas" role="img" aria-label="病人資源關聯圖" tabindex="0"></div>
                     <div id="graph-loading" class="graph-loading" role="status" aria-live="polite" style="display: none;">
@@ -62,8 +79,25 @@
                         </div>
                     </div>
                 </aside>
+                </div>
             </main>
         </div>
+
+        <aside id="detail-drawer" class="detail-drawer" role="dialog" aria-modal="false" aria-labelledby="drawer-title" hidden>
+            <div class="drawer-header">
+                <div class="drawer-heading">
+                    <div id="drawer-kicker" class="drawer-kicker"></div>
+                    <h2 id="drawer-title" class="drawer-title"></h2>
+                    <div id="drawer-meta" class="drawer-meta"></div>
+                </div>
+                <button id="drawer-close" class="drawer-close" type="button" aria-label="關閉 Resource 詳情">
+                    <i class="fas fa-xmark" aria-hidden="true"></i>
+                </button>
+            </div>
+            <div id="drawer-actions" class="drawer-actions"></div>
+            <div id="drawer-tabs" class="drawer-tabs" role="tablist" aria-label="Resource 詳情頁籤"></div>
+            <div id="drawer-body" class="drawer-body" role="tabpanel" tabindex="0"></div>
+        </aside>
 
         <div id="group-modal" class="group-modal" role="dialog" aria-modal="true" aria-labelledby="group-modal-title" hidden>
             <div id="group-modal-backdrop" class="group-modal-backdrop"></div>
@@ -82,14 +116,28 @@
         </div>
 
         <script>
-            (function loadAppScriptWithTimestamp() {
-                const appScript = document.createElement('script');
-                appScript.src = `./app.js?v=${window.__assetVersion || Date.now()}`;
-                document.body.appendChild(appScript);
+            (function loadAppScriptsWithTimestamp() {
+                const version = window.__assetVersion || Date.now();
+                // app.js 必須最後載入：它會啟動 SMART 流程並呼叫其他模組
+                const scripts = [
+                    './js/utils.js',
+                    './js/store.js',
+                    './js/reference.js',
+                    './js/drawer.js',
+                    './js/views.js',
+                    './js/overview.js',
+                    './app.js'
+                ];
+                scripts.forEach((src) => {
+                    const script = document.createElement('script');
+                    script.src = `${src}?v=${version}`;
+                    script.async = false;
+                    document.body.appendChild(script);
+                });
 
                 const styleLink = document.getElementById('app-style');
                 if (styleLink) {
-                    styleLink.href = `./style.css?v=${window.__assetVersion || Date.now()}`;
+                    styleLink.href = `./style.css?v=${version}`;
                 }
             })();
         </script>

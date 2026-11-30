@@ -580,166 +580,149 @@ async function initializeApp(forceReload) {
     }
 
     setGraphLoading(true);
+    renderOverviewLoading();
 
     try {
-        if (typeof vis === "undefined") {
-            throw new Error("找不到 vis-network 圖形套件，請確認網路可連線或 CDN 未被阻擋。");
-        }
-
         const patientId = client.patient && client.patient.id ? client.patient.id : null;
         if (!patientId) {
             throw new Error("找不到病人識別資訊，請確認 launch context。");
         }
+
+        resourceStore = new ResourceStore();
+        resourceStore.setServerBase(client.state && client.state.serverUrl);
+        loadStatus = new LoadStatus();
 
         patientResource = await requestAll(`Patient/${patientId}`);
         renderPatientCard(patientResource);
 
         // 優先使用 $everything 方式
         const success = await loadResourcesWithEverything(patientId);
-        
+
         if (!success) {
             await loadResourcesIndividually(patientId);
         }
 
+        resourceStore.add(patientResource);
+        patientResource = resourceStore.get(`Patient/${patientId}`) || patientResource;
+        resourceStore.buildReferenceIndex();
+        loadStatus.finish();
+        resourcesByType = resourceStore.toTypeMap(RESOURCE_TYPES);
+        indexLoadedResources();
+
+        renderOverview();
+        renderLoadStatusChip();
         renderStats();
-        renderFilters();
-        buildGraph();
-        
-        renderInitialGroupOverview();
+
+        if (typeof vis === "undefined") {
+            showError("關聯圖無法顯示", { message: "找不到 vis-network 圖形套件，請確認網路可連線或 CDN 未被阻擋。" });
+        } else {
+            renderFilters();
+            buildGraph();
+            renderInitialGroupOverview();
+        }
     } catch (error) {
         showError("載入資料時發生錯誤", error);
+        renderOverviewLoading("資料載入失敗");
     } finally {
         setGraphLoading(false);
     }
 }
 
-async function loadResourcesWithEverything(patientId) {
-    try {
-        console.time("$everything 查詢耗時");
-        
-        // 使用 _count 參數控制每頁數量，允許分頁
-        let allResources = [];
-        let nextUrl = `Patient/${patientId}/$everything?_count=500`;
-        let pageCount = 0;
-        let totalEntriesReceived = 0;
+const EVERYTHING_PAGE_SIZE = 500;
+const EVERYTHING_MAX_PAGES = 20;
+const PER_TYPE_PAGE_SIZE = 500;
+const PER_TYPE_MAX_PAGES = 10;
+const PER_TYPE_CONCURRENCY = 6;
 
-        // 處理分頁
-        while (nextUrl && pageCount < 10) { // 最多 10 頁，避免無限循環
-            pageCount++;
-            
-            try {
-                // 增加超時時間到 60 秒，用於大量資源
-                const options = { pageLimit: 0, flat: true, timeout: 60000 };
-                const response = await client.request(nextUrl, options);
-                
-                let pageEntries = [];
-                
-                // flat: true 會直接返回資源數組，而不是 Bundle 結構
-                if (Array.isArray(response)) {
-                    pageEntries = response;
-                } else if (response && response.entry && Array.isArray(response.entry)) {
-                    pageEntries = response.entry;
-                } else {
-                    console.warn(`第 ${pageCount} 頁返回未知結構:`, response);
-                }
+function getNextLink(bundle) {
+    const next = bundle && Array.isArray(bundle.link) ? bundle.link.find((link) => link.relation === "next") : null;
+    return next && next.url ? next.url : null;
+}
 
-                if (pageEntries.length > 0) {
-                    allResources = allResources.concat(pageEntries);
-                    totalEntriesReceived += pageEntries.length;
-                }
+/**
+ * 逐頁取得 searchset Bundle（保留 fullUrl），超過 maxPages 時停止並標記 hitLimit
+ */
+async function fetchBundlePages(url, maxPages, onBundle) {
+    const result = { pages: 0, received: 0, hitLimit: false, serverTotal: null, error: null };
+    let nextUrl = url;
 
-                // 檢查是否有下一頁
-                nextUrl = null;
-                if (response && response.link) {
-                    const nextLink = response.link.find((link) => link.relation === "next");
-                    if (nextLink && nextLink.url) {
-                        nextUrl = nextLink.url;
-                    }
-                }
-            } catch (pageError) {
-                console.error(`第 ${pageCount} 頁查詢失敗:`, pageError.message);
-                // 如果單頁查詢失敗但已有部分結果，繼續使用
-                if (allResources.length > 0) {
-                    console.warn(`已取得 ${allResources.length} 項資源，停止分頁`);
-                    break;
-                }
-                throw pageError;
-            }
+    while (nextUrl) {
+        if (result.pages >= maxPages) {
+            result.hitLimit = true;
+            break;
         }
-        
-        if (allResources.length === 0) {
-            console.warn("$everything 返回空結果");
+        let bundle;
+        try {
+            bundle = await client.request(nextUrl);
+        } catch (error) {
+            if (result.pages === 0) {
+                throw error;
+            }
+            result.error = describeHttpError(error);
+            break;
+        }
+        result.pages += 1;
+
+        if (Array.isArray(bundle)) {
+            bundle.forEach((item) => resourceStore.add(item && item.resource ? item.resource : item, item && item.fullUrl));
+            result.received += bundle.length;
+            break;
+        }
+        if (!bundle || bundle.resourceType !== "Bundle") {
+            break;
+        }
+        if (result.pages === 1 && typeof bundle.total === "number") {
+            result.serverTotal = bundle.total;
+        }
+        result.received += onBundle(bundle);
+        nextUrl = getNextLink(bundle);
+    }
+    return result;
+}
+
+async function loadResourcesWithEverything(patientId) {
+    const status = loadStatus.beginEverything(EVERYTHING_PAGE_SIZE, EVERYTHING_MAX_PAGES);
+    try {
+        const result = await fetchBundlePages(
+            `Patient/${patientId}/$everything?_count=${EVERYTHING_PAGE_SIZE}`,
+            EVERYTHING_MAX_PAGES,
+            (bundle) => resourceStore.addBundle(bundle)
+        );
+        Object.assign(status, {
+            pages: result.pages,
+            received: result.received,
+            serverTotal: result.serverTotal,
+            hitLimit: result.hitLimit,
+            truncatedByError: Boolean(result.error),
+            error: result.error
+        });
+
+        if (result.received === 0) {
+            status.status = "empty";
             return false;
         }
-
-        // 初始化所有資源類型
-        resourcesByType = {};
-        RESOURCE_TYPES.forEach((type) => {
-            resourcesByType[type] = [];
-        });
-
-        // 解析資源：flat: true 返回的直接是資源對象，無需再從 entry.resource 提取
-        allResources.forEach((item, index) => {
-            let resource = null;
-            
-            // 格式1：flat: true 時返回的直接是資源對象
-            if (item.resourceType) {
-                resource = item;
-            }
-            // 格式2：未使用 flat 時，可能是 entry.resource
-            else if (item.resource && item.resource.resourceType) {
-                resource = item.resource;
-            }
-            
-            if (resource && resource.resourceType) {
-                const type = resource.resourceType;
-                if (!resourcesByType[type]) {
-                    resourcesByType[type] = [];
-                }
-                resourcesByType[type].push(resource);
-            } else {
-                if (index === 0) {
-                    console.warn("無法解析第一個資源:", item);
-                }
-            }
-        });
-
-        const summary = Object.entries(resourcesByType)
-            .filter(([, items]) => items.length > 0)
-            .map(([type, items]) => `${type}: ${items.length}`)
-            .join(", ");
-        
+        status.status = "ok";
         return true;
     } catch (error) {
         console.error("$everything 查詢失敗:", error.message, error);
+        status.status = "failed";
+        status.error = describeHttpError(error);
         return false;
     }
 }
 
 async function loadResourcesIndividually(patientId) {
-    resourcesByType = {};
-    const failures = [];
-    
-    console.time("逐個查詢耗時");
-    
-    // 減少查詢數量：改用 100 而非 1000
-    const resourcePromises = RESOURCE_TYPES.map(async (type) => {
-        try {
-            const result = await fetchResourcesForType(type, patientId);
-            resourcesByType[type] = result;
-        } catch (error) {
-            resourcesByType[type] = [];
-            failures.push({ type, error: error.message });
+    loadStatus.beginPerType();
+    const queue = [...RESOURCE_TYPES];
+
+    const worker = async () => {
+        while (queue.length) {
+            const type = queue.shift();
+            loadStatus.recordType(await fetchResourcesForType(type, patientId));
         }
-    });
+    };
 
-    await Promise.all(resourcePromises);
-    console.timeEnd("逐個查詢耗時");
-
-    if (failures.length) {
-        const failureList = failures.map((item) => `${item.type}(${item.error})`).join(", ");
-        showError("部分資源無法載入，已略過", { message: failureList });
-    }
+    await Promise.all(Array.from({ length: PER_TYPE_CONCURRENCY }, worker));
 }
 
 function resetUI() {
@@ -758,6 +741,8 @@ function resetUI() {
         </div>
     `;
     closeGroupModal();
+    closeResourceDrawer();
+    resetOverviewState();
 }
 
 function setGraphLoading(isLoading) {
@@ -787,26 +772,44 @@ async function requestAll(url) {
     return [];
 }
 
+/**
+ * 依候選搜尋參數查詢單一 Resource Type，回傳載入結果供 LoadStatus 使用
+ * outcome: ok | skipped | unsupported | forbidden | failed
+ */
 async function fetchResourcesForType(type, patientId) {
     const queries = buildSearchCandidates(type, patientId);
-    let results = [];
-
+    const result = { type, outcome: "skipped", count: 0, hitLimit: false, status: null, message: "" };
     if (!queries.length) {
-        return results;
+        return result;
     }
+
+    const before = resourceStore.countByType(type);
+    const errors = [];
+    let succeeded = false;
 
     for (const query of queries) {
         try {
-            const response = await requestAll(`${type}?${query}`);
-            if (Array.isArray(response) && response.length) {
-                results = mergeResources(results, response);
-            }
+            const pages = await fetchBundlePages(`${type}?${query}`, PER_TYPE_MAX_PAGES, (bundle) => resourceStore.addBundle(bundle));
+            succeeded = true;
+            result.hitLimit = result.hitLimit || pages.hitLimit || Boolean(pages.error);
         } catch (error) {
-            continue;
+            errors.push(describeHttpError(error));
         }
     }
 
-    return results;
+    result.count = resourceStore.countByType(type) - before;
+    if (succeeded) {
+        result.outcome = "ok";
+        return result;
+    }
+
+    const forbidden = errors.find((item) => item.status === 401 || item.status === 403);
+    const unsupported = errors.every((item) => [400, 404, 405, 422].includes(item.status));
+    const primary = forbidden || errors[0] || {};
+    result.outcome = forbidden ? "forbidden" : unsupported ? "unsupported" : "failed";
+    result.status = primary.status || null;
+    result.message = primary.message || "";
+    return result;
 }
 
 function buildSearchCandidates(type, patientId) {
@@ -844,17 +847,7 @@ function buildSearchCandidates(type, patientId) {
         }
     });
 
-    return queries.map((query) => `${query}&_count=1000`);
-}
-
-function mergeResources(current, incoming) {
-    const map = new Map(current.map((item) => [`${item.resourceType}/${item.id}`, item]));
-    incoming.forEach((item) => {
-        if (item && item.resourceType && item.id) {
-            map.set(`${item.resourceType}/${item.id}`, item);
-        }
-    });
-    return Array.from(map.values());
+    return queries.map((query) => `${query}&_count=${PER_TYPE_PAGE_SIZE}`);
 }
 
 function renderPatientCard(patient) {
@@ -1466,15 +1459,10 @@ function addGraphGroupNode(groupId, groupConfig, count) {
 }
 
 function indexLoadedResources() {
-    resourceMap = new Map();
+    resourceMap = new Map(resourceStore.byKey);
     if (patientResource && patientResource.id) {
         resourceMap.set(`Patient/${patientResource.id}`, patientResource);
     }
-    RESOURCE_TYPES.forEach((type) => {
-        (resourcesByType[type] || []).forEach((resource) => {
-            resourceMap.set(`${resource.resourceType}/${resource.id}`, resource);
-        });
-    });
 }
 
 function getGroupResources(groupId) {
@@ -1514,7 +1502,7 @@ function addNode(nodeId, resource, group, displayText, distance = 1) {
 }
 
 function addEdge(from, to, label) {
-    console.log("from = ",from ,"to = ", to , "label = ", label );
+
     const edgeId = `${from}--${label}-->${to}`;
     if (edges.get(edgeId)) {
         return;
@@ -1789,6 +1777,12 @@ function removeDanglingNode(nodeId) {
 function normalizeReference(reference) {
     if (!reference || reference.startsWith("#")) {
         return null;
+    }
+
+    // 優先透過 ResourceStore 解析（支援 Bundle fullUrl / urn:uuid）
+    const resolvedKey = resolveReferenceKey(reference);
+    if (resolvedKey) {
+        return resolvedKey;
     }
 
     if (reference.startsWith("urn:uuid:")) {

@@ -1,5 +1,25 @@
 # 病人資源關聯圖 - 功能說明
 
+## V2 架構（Context-first）
+
+### 檔案結構
+`index.html` 依序載入下列腳本（`app.js` 必須最後載入，因為它會啟動 SMART 流程）：
+
+| 檔案 | 職責 |
+| --- | --- |
+| `js/utils.js` | HTML escape、複製到剪貼簿、Toast 等共用工具 |
+| `js/store.js` | `ResourceStore`（byKey / byType / fullUrl / contained / 正反向 Reference 索引）、`LoadStatus`、臨床五大類對照 `CLINICAL_CATEGORIES` |
+| `js/reference.js` | 擷取 Reference 欄位路徑並分類為 resolved / contained / missing / external / identifier |
+| `js/drawer.js` | 統一 Resource Detail Drawer：`openResourceDrawer(key)`（目前提供 Summary、JSON 頁籤） |
+| `js/views.js` | 主畫面切換（病人總覽 / 關聯圖）與資料完整度標籤 |
+| `js/overview.js` | P0 Patient Overview |
+| `app.js` | 資料載入流程與既有的關聯圖 |
+
+### 資料載入
+- 優先使用 `Patient/$everything`，自行逐頁處理並保留 Bundle `fullUrl`，上限 20 頁。
+- 失敗時改為逐一查詢 Resource Type（每次最多 6 個並行，每個 type 上限 10 頁），並記錄是無權存取（401/403）、伺服器不支援（400/404/405/422）還是載入失敗。
+- 達到分頁上限或有載入失敗時，總覽頁與上方標籤都會提示「資料可能不完整」。
+
 ## 資源篩選動態更新功能
 
 ### 功能描述
