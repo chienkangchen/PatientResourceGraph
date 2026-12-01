@@ -474,6 +474,7 @@ const STORY_PANEL_COPY = {
 };
 
 let client = null;
+let currentPatientId = null;
 let patientResource = null;
 let resourcesByType = {};
 let network = null;
@@ -507,7 +508,13 @@ const groupModalBackdrop = document.getElementById("group-modal-backdrop");
 
 const DEFAULT_VISIBLE_GROUPS = new Set(Object.keys(RESOURCE_GROUPS));
 
-reloadBtn.addEventListener("click", () => initializeApp(true));
+reloadBtn.addEventListener("click", () => {
+    if (currentPatientId) {
+        loadPatient(currentPatientId);
+    } else {
+        openPatientSwitcher({ required: !patientResource });
+    }
+});
 
 if (groupModalClose) {
     groupModalClose.addEventListener("click", closeGroupModal);
@@ -573,49 +580,61 @@ if (typeof FHIR !== "undefined" && FHIR.oauth2) {
     FHIR.oauth2.ready()
         .then((fhirClient) => {
             client = fhirClient;
-            initializeApp(false);
+            initPatientSwitcher();
+            const initialPatientId = getInitialPatientId();
+            if (initialPatientId) {
+                loadPatient(initialPatientId);
+            } else {
+                // Provider standalone launch 未選病人時，改由 App 內搜尋
+                updatePatientSwitcherButton(null);
+                renderPatientPrompt("目前的授權沒有指定病人，請先搜尋並選擇病人。");
+                openPatientSwitcher({ required: true, message: "請先選擇要檢視的病人。" });
+            }
         })
         .catch((error) => {
             console.error("SMART on FHIR 初始化失敗:", error);
+            showError("SMART on FHIR 初始化失敗", error);
         });
 } else {
     console.warn("非 SMART on FHIR 環境");
 }
 
-async function initializeApp(forceReload) {
-    if (!client) {
+/**
+ * 載入指定病人的所有資料；切換病人與重新載入都走這裡
+ */
+async function loadPatient(patientId) {
+    if (!client || !patientId || patientSwitcherState.loadingPatient) {
         return;
     }
 
-    if (forceReload) {
-        resetUI();
-    }
-
+    resetUI();
+    setPatientLoading(true);
     setGraphLoading(true);
     renderOverviewLoading();
 
     try {
-        const patientId = client.patient && client.patient.id ? client.patient.id : null;
-        if (!patientId) {
-            throw new Error("找不到病人識別資訊，請確認 launch context。");
-        }
-
         resourceStore = new ResourceStore();
         resourceStore.setServerBase(client.state && client.state.serverUrl);
         loadStatus = new LoadStatus();
 
-        patientResource = await requestAll(`Patient/${patientId}`);
+        patientResource = await requestAll(`Patient/${encodeURIComponent(patientId)}`);
+        if (!patientResource || patientResource.resourceType !== "Patient") {
+            throw new Error(`找不到病人 Patient/${patientId}`);
+        }
+        currentPatientId = patientResource.id;
+        updatePatientSwitcherButton(patientResource);
+        rememberSelectedPatient(patientResource);
         renderPatientCard(patientResource);
 
         // 優先使用 $everything 方式
-        const success = await loadResourcesWithEverything(patientId);
+        const success = await loadResourcesWithEverything(currentPatientId);
 
         if (!success) {
-            await loadResourcesIndividually(patientId);
+            await loadResourcesIndividually(currentPatientId);
         }
 
         resourceStore.add(patientResource);
-        patientResource = resourceStore.get(`Patient/${patientId}`) || patientResource;
+        patientResource = resourceStore.get(`Patient/${currentPatientId}`) || patientResource;
         resourceStore.buildReferenceIndex();
         await loadReferencedResources();
         resourceStore.buildReferenceIndex();
@@ -635,10 +654,14 @@ async function initializeApp(forceReload) {
             renderInitialGroupOverview();
         }
     } catch (error) {
+        patientResource = null;
+        currentPatientId = null;
+        updatePatientSwitcherButton(null);
         showError("載入資料時發生錯誤", error);
-        renderOverviewLoading("資料載入失敗");
+        renderPatientPrompt(`病人 ${patientId} 載入失敗：${error.message.split("\n")[0]}`);
     } finally {
         setGraphLoading(false);
+        setPatientLoading(false);
     }
 }
 
@@ -800,6 +823,23 @@ function resetUI() {
     closeGroupModal();
     closeResourceDrawer();
     resetOverviewState();
+    destroyGraph();
+    selectedNodeId = null;
+    const chip = document.getElementById("load-status-chip");
+    if (chip) {
+        chip.hidden = true;
+    }
+}
+
+function destroyGraph() {
+    if (network) {
+        network.destroy();
+        network = null;
+    }
+    nodes = null;
+    edges = null;
+    nodeMeta = new Map();
+    expandedNodes = new Set();
 }
 
 function setGraphLoading(isLoading) {
@@ -1201,6 +1241,10 @@ function buildGraph() {
     nodeMeta = new Map();
     resourceMap = new Map();
     expandedNodes = new Set();
+    if (network) {
+        network.destroy();
+        network = null;
+    }
 
     nodes = new vis.DataSet();
     edges = new vis.DataSet();

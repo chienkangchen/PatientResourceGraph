@@ -7,21 +7,23 @@
     </head>
     <body>
         <script>
-            FHIR.oauth2.authorize({
+            // 網址帶 launch 參數 = EHR launch；沒有 = standalone launch（Provider 直接開啟 App）
+            // fhirclient 會在 EHR launch 時自動補上 "launch" scope，因此這裡不寫死
+            const isEhrLaunch = new URLSearchParams(window.location.search).has("launch");
 
-              // The client_id that you should have obtained after registering a client at
-              // the EHR.
+            FHIR.oauth2.authorize({
               clientId: "cc344727-6f90-496c-94fd-c7829aa9a51d",
-              clientSecret:"79f04b56b33491716c0880af72cdef7d3f0629111421cedd18353651cd313d9e",
-              // The scopes that you request from the EHR. In this case we want to:
-              // launch            - Get the launch context
-              // openid & fhirUser - Get the current user
-              // patient/*.read    - Read patient data
-              // observation/*.read    - Read observation data
-              // organization/*.read    - Read organization data
-              // questionnaire/*.read    - Read questionnaire data
-              // questionnaireResponse/*.read    - Read questionnaireResponse data
-              scope: "launch launch/patient openid fhirUser patient/*.read encounter/*.read condition/*.read observation/*.read medicationrequest/*.read procedure/*.read immunization/*.read allergyintolerance/*.read diagnosticreport/*.read careplan/*.read servicerequest/*.read questionnaireresponse/*.read documentreference/*.read imagingstudy/*.read",
+              // 瀏覽器端 App 屬於 public client，不可放 clientSecret；fhirclient 預設會在伺服器支援時使用 PKCE
+
+              // Standalone launch 預設連線的 FHIR Server；網址帶 ?iss= 時以網址為準
+              iss: "http://10.18.100.1:30808/v/r4/sim/WzIsIiIsIiIsIkFVVE8iLDAsMCwwLCIiLCIiLCIiLCIiLCIiLCIiLCIiLDAsMSwiIl0/fhir",
+
+              // EHR launch：沿用 EHR 指定的單一病人（patient/*.read）
+              // Standalone launch：以醫事人員身分登入（user/*.read），可在 App 內搜尋並切換病人；
+              //   launch/patient 讓授權伺服器先顯示病人選擇畫面，略過時 App 會開啟病人搜尋
+              scope: isEhrLaunch
+                ? "openid fhirUser patient/*.read"
+                : "openid fhirUser user/*.read launch/patient",
 
               // Typically, if your redirectUri points to the root of the current directory
               // (where the launchUri is), you can omit this option because the default value is

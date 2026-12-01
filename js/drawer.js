@@ -194,6 +194,13 @@ function initResourceDrawer() {
     if (!elements.drawer) {
         return;
     }
+    // Drawer 從 Header 下方開始，避免遮住 Header 的切換病人與重新載入按鈕
+    const header = document.querySelector(".app-header");
+    if (header && typeof ResizeObserver !== "undefined") {
+        new ResizeObserver(() => {
+            document.documentElement.style.setProperty("--app-header-height", `${header.offsetHeight}px`);
+        }).observe(header);
+    }
     elements.close && elements.close.addEventListener("click", closeResourceDrawer);
     elements.drawer.addEventListener("click", handleDrawerClick);
     elements.tabs.addEventListener("keydown", (event) => {
@@ -208,7 +215,8 @@ function initResourceDrawer() {
     });
     document.addEventListener("keydown", (event) => {
         const groupModalOpen = document.getElementById("group-modal") && !document.getElementById("group-modal").hidden;
-        if (event.key === "Escape" && !groupModalOpen) {
+        const patientDialogOpen = document.getElementById("patient-dialog") && !document.getElementById("patient-dialog").hidden;
+        if (event.key === "Escape" && !groupModalOpen && !patientDialogOpen) {
             closeResourceDrawer();
         }
     });

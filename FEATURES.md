@@ -13,7 +13,14 @@
 | `js/drawer.js` | 統一 Resource Detail Drawer：`openResourceDrawer(key)`（目前提供 Summary、JSON 頁籤） |
 | `js/views.js` | 主畫面切換（病人總覽 / 關聯圖）與資料完整度標籤 |
 | `js/overview.js` | P0 Patient Overview |
-| `app.js` | 資料載入流程與既有的關聯圖 |
+| `js/patient-switcher.js` | Header 病人切換鈕與搜尋對話框（ID / 姓名 / Identifier、最近查看的病人、重新授權） |
+| `app.js` | 資料載入流程（`loadPatient(patientId)`）與既有的關聯圖 |
+
+### 啟動方式與病人切換
+- `launch.html` 網址帶 `launch` 參數時為 **EHR launch**，scope 為 `openid fhirUser patient/*.read`，只能檢視 EHR 指定的病人。
+- 沒有 `launch` 參數時為 **Provider standalone launch**，scope 為 `openid fhirUser user/*.read launch/patient`；`iss` 預設為內部 SMART launcher，可用 `?iss=` 覆寫。
+- 擁有 `user/` 或 `system/` scope 時，可在 App 內以 ID、姓名、Identifier（可輸入 `system|value`）搜尋並切換病人；只有 `patient/` scope 時改提供「重新選擇病人（重新授權）」。
+- 未取得病人 context 時會直接開啟病人搜尋；重新整理頁面會沿用目前切換的病人。
 
 ### 資料載入
 - 優先使用 `Patient/$everything`，自行逐頁處理並保留 Bundle `fullUrl`，上限 20 頁。

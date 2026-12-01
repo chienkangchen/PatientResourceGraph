@@ -290,19 +290,54 @@ class ResourceStore {
     }
 
     /**
-     * 每個 Resource Type 的筆數與 meta.profile 分布
+     * 每個 Resource Type 的筆數、meta.profile 分布與 Reference 關聯
+     * 也包含「被參照但未載入」的類型（count = 0），避免它們在畫面上消失
      */
     getTypeSummaries() {
-        return this.getTypes().map((type) => {
-            const profiles = new Map();
+        const summaries = new Map();
+        const ensure = (type) => {
+            if (!summaries.has(type)) {
+                summaries.set(type, {
+                    type,
+                    count: this.countByType(type),
+                    profiles: new Map(),
+                    referencedBy: new Map(),
+                    references: new Map(),
+                    unresolved: { missing: new Set(), forbidden: new Set() }
+                });
+            }
+            return summaries.get(type);
+        };
+        const increment = (map, key) => map.set(key, (map.get(key) || 0) + 1);
+
+        this.getTypes().forEach((type) => {
+            const summary = ensure(type);
             this.getByType(type).forEach((resource) => {
                 const list = resource.meta && Array.isArray(resource.meta.profile) && resource.meta.profile.length
                     ? resource.meta.profile
                     : ["(未宣告 profile)"];
-                list.forEach((profile) => profiles.set(profile, (profiles.get(profile) || 0) + 1));
+                list.forEach((profile) => increment(summary.profiles, profile));
             });
-            return { type, count: this.countByType(type), profiles };
         });
+
+        this.outgoing.forEach((refs, sourceKey) => {
+            const sourceType = sourceKey.split("/")[0];
+            refs.forEach((ref) => {
+                const targetType = ref.targetType || (ref.targetKey && ref.targetKey.includes("/") ? ref.targetKey.split("/")[0] : null);
+                if (!targetType || ref.status === "external" || ref.status === "contained") {
+                    return;
+                }
+                const fieldPath = ref.path.replace(/\[\d+\]/g, "");
+                increment(ensure(sourceType).references, targetType);
+                const target = ensure(targetType);
+                increment(target.referencedBy, fieldPath);
+                if ((ref.status === "missing" || ref.status === "forbidden") && ref.targetKey) {
+                    target.unresolved[ref.status].add(ref.targetKey);
+                }
+            });
+        });
+
+        return Array.from(summaries.values());
     }
 }
 

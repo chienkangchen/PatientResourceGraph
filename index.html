@@ -27,6 +27,12 @@
                     </div>
                 </div>
                 <div class="header-actions">
+                    <button type="button" class="patient-switcher-btn" id="patient-switcher-btn" aria-haspopup="dialog" aria-controls="patient-dialog" title="切換病人" hidden>
+                        <i class="fas fa-user" aria-hidden="true"></i>
+                        <span id="patient-switcher-label" class="patient-switcher-label"><strong>選擇病人</strong></span>
+                        <i class="fas fa-repeat" aria-hidden="true"></i>
+                        <span class="visually-hidden">切換病人</span>
+                    </button>
                     <button class="primary-btn" id="reload-btn" aria-label="重新載入病人資料">
                         <i class="fas fa-rotate" aria-hidden="true"></i> 重新載入
                     </button>
@@ -83,6 +89,19 @@
             </main>
         </div>
 
+        <div id="patient-dialog" class="patient-dialog" role="dialog" aria-modal="true" aria-labelledby="patient-dialog-title" hidden>
+            <div id="patient-dialog-backdrop" class="patient-dialog-backdrop"></div>
+            <div class="patient-dialog-panel">
+                <div class="patient-dialog-header">
+                    <h2 id="patient-dialog-title"><i class="fas fa-users" aria-hidden="true"></i> 切換病人</h2>
+                    <button id="patient-dialog-close" class="drawer-close" type="button" aria-label="關閉切換病人視窗">
+                        <i class="fas fa-xmark" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <div id="patient-dialog-body" class="patient-dialog-body"></div>
+            </div>
+        </div>
+
         <aside id="detail-drawer" class="detail-drawer" role="dialog" aria-modal="false" aria-labelledby="drawer-title" hidden>
             <div class="drawer-header">
                 <div class="drawer-heading">
@@ -126,6 +145,7 @@
                     './js/drawer.js',
                     './js/views.js',
                     './js/overview.js',
+                    './js/patient-switcher.js',
                     './app.js'
                 ];
                 scripts.forEach((src) => {

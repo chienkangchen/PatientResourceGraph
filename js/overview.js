@@ -31,6 +31,22 @@ function renderOverviewLoading(message = "正在載入病人資料...") {
     `;
 }
 
+function renderPatientPrompt(message) {
+    const container = getOverviewContainer();
+    if (!container) {
+        return;
+    }
+    container.innerHTML = `
+        <div class="overview-loading overview-patient-prompt">
+            <i class="fas fa-users fa-2x" aria-hidden="true"></i>
+            <p>${htmlEscape(message)}</p>
+            <button type="button" class="primary-btn" data-open-patient-switcher="true">
+                <i class="fas fa-magnifying-glass" aria-hidden="true"></i> 搜尋病人
+            </button>
+        </div>
+    `;
+}
+
 function resetOverviewState() {
     overviewState.categoryId = null;
     overviewState.type = null;
@@ -257,41 +273,92 @@ function buildQueryBreakdown(status) {
 }
 
 /**
- * 病人實際擁有的 Resource Type 一覽（含 Patient 本身），並列出 meta.profile 分布
+ * 病人擁有的 Resource Type 一覽（含 Patient 本身），列出 Reference 關聯與 meta.profile 分布
  */
+const RELATION_CHIP_LIMIT = 4;
+
+function getTypeSelectAttrs(type) {
+    if (type === "Patient") {
+        return `data-open-resource="${htmlEscape(getResourceKey(patientResource))}"`;
+    }
+    if (!resourceStore.countByType(type)) {
+        return "disabled";
+    }
+    return `data-select-category="${getCategoryForType(type).id}" data-select-type="${htmlEscape(type)}"`;
+}
+
+function buildRelationChips(entries, direction) {
+    const sorted = entries.sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const chips = sorted.slice(0, RELATION_CHIP_LIMIT).map(([key, count]) => {
+        // 被參照：key 為欄位路徑（Encounter.location.location），點擊跳到來源 type；參照：key 為目標 type
+        const linkType = direction === "in" ? key.split(".")[0] : key;
+        const text = direction === "in" ? key : `${RESOURCE_LABELS[key] ? `${RESOURCE_LABELS[key]} ` : ""}${key}`;
+        return `
+            <button type="button" class="relation-chip ${direction}" ${getTypeSelectAttrs(linkType)} title="${htmlEscape(`${key}：${count} 筆 Reference`)}">
+                ${htmlEscape(text)} <b>${count}</b>
+            </button>
+        `;
+    }).join("");
+    const more = sorted.length > RELATION_CHIP_LIMIT
+        ? `<span class="relation-chip more" title="${htmlEscape(sorted.slice(RELATION_CHIP_LIMIT).map(([key, count]) => `${key} ${count}`).join("\n"))}">+${sorted.length - RELATION_CHIP_LIMIT}</span>`
+        : "";
+    return chips + more;
+}
+
+function buildRelationCell(item, followUpCount) {
+    const parts = [];
+    if (followUpCount) {
+        parts.push(`<span class="relation-badge followup"><i class="fas fa-share-nodes" aria-hidden="true"></i> 經 Reference 補抓 ${followUpCount} 筆</span>`);
+    }
+    if (item.unresolved.missing.size) {
+        parts.push(`<span class="relation-badge warn" title="${htmlEscape(Array.from(item.unresolved.missing).join("\n"))}"><i class="fas fa-circle-exclamation" aria-hidden="true"></i> ${item.unresolved.missing.size} 筆被參照但未載入或不存在</span>`);
+    }
+    if (item.unresolved.forbidden.size) {
+        parts.push(`<span class="relation-badge warn" title="${htmlEscape(Array.from(item.unresolved.forbidden).join("\n"))}"><i class="fas fa-lock" aria-hidden="true"></i> ${item.unresolved.forbidden.size} 筆無權存取</span>`);
+    }
+    if (item.referencedBy.size) {
+        parts.push(`<div class="relation-line"><span class="relation-label">← 被參照</span>${buildRelationChips(Array.from(item.referencedBy.entries()), "in")}</div>`);
+    }
+    if (item.references.size) {
+        parts.push(`<div class="relation-line"><span class="relation-label">→ 參照</span>${buildRelationChips(Array.from(item.references.entries()), "out")}</div>`);
+    }
+    return parts.length ? parts.join("") : '<span class="relation-empty">無 Reference 關聯</span>';
+}
+
 function buildTypeSummarySection() {
     const summaries = resourceStore.getTypeSummaries();
-    const total = summaries.reduce((sum, item) => sum + item.count, 0);
+    const loaded = summaries.filter((item) => item.count > 0);
+    const unloaded = summaries.filter((item) => item.count === 0);
+    const total = loaded.reduce((sum, item) => sum + item.count, 0);
+    const followUpByType = loadStatus.referenceFollowUp ? loadStatus.referenceFollowUp.byType : new Map();
     const categoryOrder = getAllCategories().map((category) => category.id);
     const sorted = summaries.sort((a, b) => {
         const categoryA = a.type === "Patient" ? -1 : categoryOrder.indexOf(getCategoryForType(a.type).id);
         const categoryB = b.type === "Patient" ? -1 : categoryOrder.indexOf(getCategoryForType(b.type).id);
         return categoryA - categoryB || b.count - a.count || a.type.localeCompare(b.type);
     });
-    const profileTotal = new Set(summaries.flatMap((item) => Array.from(item.profiles.keys()).filter((profile) => !profile.startsWith("(")))).size;
+    const profileTotal = new Set(loaded.flatMap((item) => Array.from(item.profiles.keys()).filter((profile) => !profile.startsWith("(")))).size;
 
     const rows = sorted.map((item) => {
-        const category = item.type === "Patient" ? { id: "", label: "病人", color: "#1d4ed8" } : getCategoryForType(item.type);
+        const category = item.type === "Patient" ? { label: "病人", color: "#1d4ed8" } : getCategoryForType(item.type);
         const profiles = Array.from(item.profiles.entries()).sort((a, b) => b[1] - a[1]);
         const profileHtml = profiles.map(([profile, count]) => `
             <span class="profile-chip${profile.startsWith("(") ? " muted" : ""}" title="${htmlEscape(profile)}">
                 ${htmlEscape(profile.split("/").pop())}${profiles.length > 1 ? ` <b>${count}</b>` : ""}
             </span>
         `).join("");
-        const selectAttrs = category.id
-            ? `data-select-category="${category.id}" data-select-type="${htmlEscape(item.type)}"`
-            : `data-open-resource="${htmlEscape(getResourceKey(patientResource))}"`;
         return `
-            <tr>
+            <tr class="${item.count ? "" : "type-row-unloaded"}">
                 <td><span class="type-category-dot" style="--category-color:${category.color}"></span>${htmlEscape(category.label)}</td>
                 <td>
-                    <button type="button" class="type-summary-link" ${selectAttrs}>
+                    <button type="button" class="type-summary-link" ${getTypeSelectAttrs(item.type)}>
                         <strong>${htmlEscape(item.type)}</strong>
                         <span>${htmlEscape(RESOURCE_LABELS[item.type] || "")}</span>
                     </button>
                 </td>
                 <td class="type-summary-count">${item.count}</td>
-                <td><div class="profile-chip-list">${profileHtml}</div></td>
+                <td class="type-summary-relations">${buildRelationCell(item, followUpByType.get(item.type) || 0)}</td>
+                <td><div class="profile-chip-list">${profileHtml || '<span class="relation-empty">—</span>'}</div></td>
             </tr>
         `;
     }).join("");
@@ -302,12 +369,15 @@ function buildTypeSummarySection() {
                 <summary>
                     <h3 id="overview-type-heading">
                         <i class="fas fa-layer-group" aria-hidden="true"></i> Resource Type 一覽
-                        <span class="overview-type-total">共 <b>${summaries.length}</b> 種 Resource Type · <b>${total}</b> 筆${profileTotal ? ` · <b>${profileTotal}</b> 種 Profile` : ""}</span>
+                        <span class="overview-type-total">
+                            共 <b>${loaded.length}</b> 種 Resource Type · <b>${total}</b> 筆${profileTotal ? ` · <b>${profileTotal}</b> 種 Profile` : ""}
+                            ${unloaded.length ? `<span class="overview-type-unloaded">另有 ${unloaded.length} 種被參照但未載入</span>` : ""}
+                        </span>
                     </h3>
                 </summary>
                 <div class="type-summary-table-wrap">
                     <table class="type-summary-table">
-                        <thead><tr><th scope="col">分類</th><th scope="col">Resource Type</th><th scope="col">筆數</th><th scope="col">Profile（meta.profile）</th></tr></thead>
+                        <thead><tr><th scope="col">分類</th><th scope="col">Resource Type</th><th scope="col">筆數</th><th scope="col">關聯（Reference）</th><th scope="col">Profile（meta.profile）</th></tr></thead>
                         <tbody>${rows}</tbody>
                     </table>
                 </div>
@@ -464,6 +534,11 @@ function rerenderOverviewPreservingFocus(selector) {
 }
 
 function handleOverviewClick(event) {
+    if (event.target.closest("[data-open-patient-switcher]")) {
+        openPatientSwitcher({ required: !patientResource });
+        return;
+    }
+
     const openButton = event.target.closest("[data-open-resource]");
     if (openButton) {
         openResourceDrawer(openButton.dataset.openResource);
